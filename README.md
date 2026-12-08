@@ -94,7 +94,7 @@ Every extracted item cites the original text.
 
 ## 🚀 Quick Start
 
-[打开 GitHub Pages 演示](https://theatlantic-zza.github.io/ActionBridge-AI-Powered/)，选择 **体验中文示例**。对照条目下的原话，核对负责人和期限，再复制清单或导出 Markdown / CSV。也可以在输入区选择英文示例、粘贴自己的讨论，或上传 TXT、Markdown、PDF。
+[打开 GitHub Pages 演示](https://theatlantic-zza.github.io/ActionBridge-AI-Powered/)，选择 **体验中文示例**。对照条目下的原话，核对负责人和期限，再复制清单或导出 Markdown / CSV。也可以在输入区选择英文示例、粘贴自己的讨论，或上传 TXT、Markdown、PDF。[下载示例 PDF](https://raw.githubusercontent.com/theAtlantic-zza/ActionBridge-AI-Powered/main/test-data/actionbridge-test.pdf)
 
 本地运行（推荐 Node.js 22.13 或更高的 LTS 版本）：
 

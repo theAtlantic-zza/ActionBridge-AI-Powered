@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createRequire } from "node:module";
+import { join, sep } from "node:path";
+import { extractDocumentText } from "@/lib/pdf-text";
 
 export const runtime = "nodejs";
 
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-const require = createRequire(import.meta.url);
-const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (
-  dataBuffer: Buffer,
-  options?: Record<string, unknown>
-) => Promise<{ text: string }>;
+const pdfjsDir = join(process.cwd(), "node_modules", "pdfjs-dist");
 
 export async function POST(req: NextRequest) {
   let formData: FormData;
@@ -18,8 +15,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "请求格式错误" }, { status: 400 });
   }
 
-  const file = formData.get("file") as File | null;
-  if (!file) {
+  const file = formData.get("file");
+  if (!file || typeof file === "string") {
     return NextResponse.json({ error: "未收到文件" }, { status: 400 });
   }
 
@@ -40,19 +37,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const result = await pdfParse(buffer);
-
-    const text = (result.text || "").trim();
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const pdf = await getDocument({
+      data: await file.arrayBuffer(),
+      cMapUrl: join(pdfjsDir, "cmaps") + sep,
+      cMapPacked: true,
+      standardFontDataUrl: join(pdfjsDir, "standard_fonts") + sep,
+      wasmUrl: join(pdfjsDir, "wasm") + sep,
+    }).promise;
+    const result = await extractDocumentText(pdf);
+    const text = result.text.trim();
 
     if (!text) {
       return NextResponse.json(
-        { error: "PDF 中未提取到文本（可能是扫描件或纯图片 PDF）" },
+        { error: "PDF 中未提取到文本（可能是扫描件或纯图片 PDF）", pageCount: result.pageCount },
         { status: 422 }
       );
     }
 
-    return NextResponse.json({ text, filename: file.name });
+    return NextResponse.json({ text, filename: file.name, pageCount: result.pageCount });
   } catch (e) {
     return NextResponse.json(
       {

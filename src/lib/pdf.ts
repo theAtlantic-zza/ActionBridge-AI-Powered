@@ -1,3 +1,5 @@
+import { extractDocumentText } from "./pdf-text";
+
 const isPages = process.env.NEXT_PUBLIC_PAGES_BUILD === "true";
 
 async function openPdf(file: File) {
@@ -24,29 +26,14 @@ export async function extractPdfText(file: File): Promise<{ text: string; pageCo
     form.append("file", file);
     const response = await fetch("/api/extract", { method: "POST", body: form });
     const data = await response.json();
-    if (response.ok) return { text: data.text };
+    if (response.ok) return { text: data.text, pageCount: data.pageCount };
     if (response.status !== 422) {
       throw new Error([data.error || "PDF 解析失败", data.detail].filter(Boolean).join(" · "));
     }
-    return { text: "" };
+    return { text: "", pageCount: data.pageCount };
   }
 
-  const pdf = await openPdf(file);
-  try {
-    const pages: string[] = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      const text = content.items.map((item) =>
-        "str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""
-      ).join("");
-      pages.push(text);
-      page.cleanup();
-    }
-    return { text: pages.join("\n\n"), pageCount: pdf.numPages };
-  } finally {
-    await pdf.destroy();
-  }
+  return extractDocumentText(await openPdf(file));
 }
 
 export async function getPdfPageCount(file: File): Promise<number> {
