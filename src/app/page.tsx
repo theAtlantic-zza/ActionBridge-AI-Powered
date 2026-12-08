@@ -2,12 +2,40 @@
 
 import { useState, useCallback } from "react";
 import type { AnalysisResult } from "@/lib/types";
+import {
+  AnalysisError, analyzeDiscussion, demoAnalysis, type AnalysisResponse, type ApiConfig,
+} from "@/lib/analysis";
+import { SAMPLE_INPUT_CN } from "@/lib/sample-data";
 import { InputView } from "@/components/input-view";
 import { AnalyzingView } from "@/components/analyzing-view";
 import { ResultView } from "@/components/result-view";
 import { ApiKeyButton, useApiConfig } from "@/components/api-key-panel";
 
 type AppPhase = "input" | "analyzing" | "result";
+
+async function requestAnalysis(text: string, config: ApiConfig): Promise<AnalysisResponse> {
+  if (process.env.NEXT_PUBLIC_PAGES_BUILD === "true") {
+    try {
+      return await analyzeDiscussion(text, config);
+    } catch (error) {
+      if (error instanceof AnalysisError) throw error;
+      throw new Error("无法连接模型服务，请检查网络、Base URL 和服务商是否允许浏览器跨域请求（CORS）。");
+    }
+  }
+  const res = await fetch("/api/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text,
+      userApiKey: config.apiKey,
+      userBaseUrl: config.baseUrl,
+      userModel: config.model,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "分析失败，请稍后重试");
+  return data;
+}
 
 export default function Home() {
   const [phase, setPhase] = useState<AppPhase>("input");
@@ -24,49 +52,42 @@ export default function Home() {
     setTimeout(() => setToast(null), 2200);
   }, []);
 
+  const showResult = (data: AnalysisResponse) => {
+    setResult(data.result);
+    setIsMock(data.mock);
+    setMockMatchesSample(data.mockMatchesSample ?? false);
+    setPhase("result");
+    window.scrollTo(0, 0);
+  };
+
+  const handleDemo = () => {
+    setError(null);
+    setOriginalInput(SAMPLE_INPUT_CN);
+    showResult(demoAnalysis(SAMPLE_INPUT_CN));
+  };
+
   const handleAnalyze = async (text: string) => {
     setOriginalInput(text);
     setPhase("analyzing");
     setError(null);
 
     try {
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          userApiKey: config.apiKey || undefined,
-          userBaseUrl: config.baseUrl || undefined,
-          userModel: config.model || undefined,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        const detail =
-          typeof data.detail === "string" && data.detail
-            ? `（${data.detail}）`
-            : "";
-        throw new Error((data.error || "分析失败") + detail);
-      }
-
-      setResult(data.result);
-      setIsMock(data.mock ?? false);
-      setMockMatchesSample(data.mockMatchesSample ?? false);
-      setPhase("result");
+      showResult(await requestAnalysis(text, config));
     } catch (e) {
       setError(e instanceof Error ? e.message : "分析过程中出现错误");
       setPhase("input");
+      window.scrollTo(0, 0);
     }
   };
 
   const handleNewAnalysis = () => {
     setResult(null);
+    setOriginalInput("");
     setIsMock(false);
     setMockMatchesSample(false);
     setError(null);
     setPhase("input");
+    window.scrollTo(0, 0);
   };
 
   return (
@@ -102,7 +123,9 @@ export default function Home() {
       )}
 
       {/* Phase rendering */}
-      {phase === "input" && <InputView onAnalyze={handleAnalyze} />}
+      {phase === "input" && (
+        <InputView config={config} initialText={originalInput} onAnalyze={handleAnalyze} onDemo={handleDemo} />
+      )}
       {phase === "analyzing" && <AnalyzingView />}
       {phase === "result" && result && (
         <ResultView

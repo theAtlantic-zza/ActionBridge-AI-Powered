@@ -53,7 +53,9 @@ export function ResultItem({
     fields?.forEach((f) => {
       updates[f.key] = editFields[f.key] || null;
     });
-    onUpdate(updates);
+    if (editDesc !== description || fields?.some((f) => updates[f.key] !== f.value)) {
+      onUpdate({ ...updates, confirmed: false });
+    }
     setEditing(false);
   };
 
@@ -88,7 +90,9 @@ export function ResultItem({
               ? "border-emerald-500 bg-emerald-500 text-white"
               : "border-stone-300 hover:border-stone-400"
           }`}
-          aria-label={confirmed ? "取消确认" : "确认此项"}
+          aria-pressed={confirmed}
+          aria-label={confirmed ? "取消核对" : "标记为已核对"}
+          title={confirmed ? "已核对，点击撤销" : "标记为已核对"}
         >
           {confirmed && (
             <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
@@ -107,7 +111,7 @@ export function ResultItem({
               rows={2}
             />
           ) : (
-            <p className={`text-sm leading-relaxed ${confirmed ? "text-stone-400 line-through" : "text-[#1a1a2e]"}`}>
+            <p className="text-sm leading-relaxed text-[#1a1a2e]">
               {description}
             </p>
           )}
@@ -148,6 +152,8 @@ export function ResultItem({
             <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${CONFIDENCE_STYLES[confidence]}`}>
               {CONFIDENCE_LABEL[confidence]}
             </span>
+
+            {confirmed && <span className="text-[11px] font-medium text-emerald-700">已核对</span>}
 
             {!editing && (
               <button

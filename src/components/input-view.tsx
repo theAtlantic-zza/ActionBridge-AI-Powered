@@ -3,6 +3,9 @@
 import { useState, useRef } from "react";
 import { SAMPLE_INPUT_EN, SAMPLE_INPUT_CN } from "@/lib/sample-data";
 import { MOCK_RESULT_CN } from "@/lib/mock-result";
+import type { ApiConfig } from "@/lib/analysis";
+import { extractPdfText, getPdfPageCount, renderPdfPages } from "@/lib/pdf";
+import { recognizePage } from "@/lib/ocr";
 
 const PREVIEW_TASKS = MOCK_RESULT_CN.tasks.slice(0, 2);
 const PREVIEW_TOTAL =
@@ -30,86 +33,18 @@ function normalizeExtractedText(raw: string): string {
     .trim();
 }
 
-async function renderPdfFirstPageToDataUrl(file: File): Promise<string> {
-  // Dynamic import to avoid SSR/prerender errors (DOMMatrix not defined).
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const workerSrc = new URL(
-    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
-    import.meta.url
-  ).toString();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-  (pdfjs as any).GlobalWorkerOptions.workerSrc = workerSrc;
-
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-  const getDocument = (pdfjs as any).getDocument as (args: any) => any;
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await getDocument({ data: arrayBuffer }).promise;
-  const page = await pdf.getPage(1);
-  const viewport = page.getViewport({ scale: 2 });
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("无法创建画布上下文");
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
-  await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-  return canvas.toDataURL("image/png");
-}
-
-async function getPdfPageCount(file: File): Promise<number> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const workerSrc = new URL(
-    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
-    import.meta.url
-  ).toString();
-  (pdfjs as any).GlobalWorkerOptions.workerSrc = workerSrc;
-  const getDocument = (pdfjs as any).getDocument as (args: any) => any;
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await getDocument({ data: arrayBuffer }).promise;
-  return Math.max(1, Number(pdf.numPages || 1));
-}
-
-async function renderPdfPagesToDataUrls(
-  file: File,
-  maxPages: number
-): Promise<string[]> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const workerSrc = new URL(
-    "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
-    import.meta.url
-  ).toString();
-  (pdfjs as any).GlobalWorkerOptions.workerSrc = workerSrc;
-  const getDocument = (pdfjs as any).getDocument as (args: any) => any;
-
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await getDocument({ data: arrayBuffer }).promise;
-  const total = Math.min(maxPages, Math.max(1, pdf.numPages || 1));
-
-  const results: string[] = [];
-  for (let pageNum = 1; pageNum <= total; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建画布上下文");
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-    results.push(canvas.toDataURL("image/png"));
-  }
-  return results;
-}
-
 interface InputViewProps {
+  config: ApiConfig;
+  initialText?: string;
   onAnalyze: (text: string) => void;
+  onDemo: () => void;
 }
 
-export function InputView({ onAnalyze }: InputViewProps) {
-  const [text, setText] = useState("");
+export function InputView({ config, initialText = "", onAnalyze, onDemo }: InputViewProps) {
+  const [text, setText] = useState(initialText);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>(null);
   const [ocrCandidate, setOcrCandidate] = useState<{
     file: File;
-    reason: string;
     pageCount: number;
   } | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -117,6 +52,7 @@ export function InputView({ onAnalyze }: InputViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileUpload = async (file: File) => {
+    setOcrCandidate(null);
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
 
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
@@ -135,80 +71,27 @@ export function InputView({ onAnalyze }: InputViewProps) {
     setUploadStatus({ type: "loading", message: `正在提取：${file.name}…` });
 
     try {
-      let extractedText = "";
-
-      if (ext === "txt" || ext === "md") {
-        extractedText = await file.text();
-      } else if (ext === "pdf") {
-        const fd = new FormData();
-        fd.append("file", file);
-        const res = await fetch("/api/extract", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          // If the PDF has no text layer, offer OCR fallback instead of just failing.
-          if (res.status === 422) {
-            let pageCount = 1;
-            try {
-              pageCount = await getPdfPageCount(file);
-            } catch {
-              pageCount = 1;
-            }
-            setOcrPageLimit(1);
-            setOcrCandidate({
-              file,
-              reason:
-                "这份 PDF 看起来是截图/扫描件（无可提取文本层），可尝试 OCR 识别。",
-              pageCount,
-            });
-          } else {
-            setOcrCandidate(null);
-          }
-          const detail =
-            typeof data.detail === "string" && data.detail ? `（${data.detail}）` : "";
-          throw new Error((data.error || "PDF 解析失败") + detail);
+      const result = ext === "pdf"
+        ? await extractPdfText(file)
+        : { text: await file.text() };
+      const normalized = normalizeExtractedText(result.text);
+      if (ext === "pdf" && normalized.length < 30) {
+        const pageCount = result.pageCount ?? await getPdfPageCount(file);
+        setOcrPageLimit(1);
+        setOcrCandidate({ file, pageCount });
+        if (!normalized) {
+          setUploadStatus(null);
+          return;
         }
-        extractedText = data.text;
       }
-
-      const normalized = normalizeExtractedText(extractedText);
-      const looksLikeNoTextLayer = normalized.length < 30;
-
-      if (!normalized || looksLikeNoTextLayer) {
-        if (ext === "pdf") {
-          let pageCount = 1;
-          try {
-            pageCount = await getPdfPageCount(file);
-          } catch {
-            pageCount = 1;
-          }
-          setOcrPageLimit(1);
-          setOcrCandidate({
-            file,
-            reason: "这份 PDF 看起来是截图/扫描件（无可提取文本层），可尝试 OCR 识别。",
-            pageCount,
-          });
-        } else {
-          setOcrCandidate(null);
-        }
-        setUploadStatus({
-          type: "error",
-          message:
-            ext === "pdf"
-              ? "未提取到可编辑文本（可能是图片/扫描型 PDF）。建议换 txt/md，或从原文复制聊天内容后再分析。"
-              : "文件中未提取到有效文本内容",
-        });
-        return;
-      }
+      if (!normalized) throw new Error("文件中未提取到有效文本内容");
 
       setText(normalized);
-      setOcrCandidate(null);
       const charCount = normalized.length;
       setUploadStatus({
         type: "success",
         message: `已从 ${file.name} 提取 ${charCount} 字，请检查后点击「开始分析」`,
       });
-
-      setTimeout(() => setUploadStatus(null), 8000);
     } catch (e) {
       setUploadStatus({
         type: "error",
@@ -222,34 +105,37 @@ export function InputView({ onAnalyze }: InputViewProps) {
     setOcrBusy(true);
     setUploadStatus({ type: "loading", message: "正在进行 OCR 识别（准备渲染页面…）" });
     try {
-      const MAX_OCR_PAGES = 3;
-      const maxPages = ocrPageLimit === 3 ? MAX_OCR_PAGES : 1;
-      const pageImages = await renderPdfPagesToDataUrls(ocrCandidate.file, maxPages);
-      const saved = localStorage.getItem("actionbridge_api_config");
-      const cfg = saved ? (JSON.parse(saved) as { apiKey?: string; baseUrl?: string }) : {};
-      const apiKey = (cfg.apiKey || "").trim();
-      const baseUrl = (cfg.baseUrl || "").trim() || "https://dashscope.aliyuncs.com/compatible-mode/v1";
-
+      if (!config.apiKey) throw new Error("请在右上角配置具有图像识别权限的 API Key");
+      const pageImages = await renderPdfPages(ocrCandidate.file, ocrPageLimit);
       const chunks: string[] = [];
       for (let i = 0; i < pageImages.length; i++) {
         setUploadStatus({ type: "loading", message: `正在进行 OCR 识别（第 ${i + 1}/${pageImages.length} 页）…` });
-        const res = await fetch("/api/ocr", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageDataUrl: pageImages[i], apiKey, baseUrl }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          const detail =
-            typeof data.detail === "string" && data.detail ? `（${data.detail}）` : "";
-          throw new Error((data.error || "OCR 失败") + detail);
+        let pageText: string;
+        if (process.env.NEXT_PUBLIC_PAGES_BUILD === "true") {
+          try {
+            pageText = await recognizePage(pageImages[i], config);
+          } catch (e) {
+            if (e instanceof TypeError) {
+              throw new Error("浏览器无法连接 OCR 服务，请检查 Base URL、网络和服务商的跨域访问设置");
+            }
+            throw e;
+          }
+        } else {
+          const response = await fetch("/api/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ imageDataUrl: pageImages[i], ...config }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "OCR 识别失败");
+          pageText = data.text;
         }
-        const part = normalizeExtractedText(String(data.text || ""));
+        const part = normalizeExtractedText(pageText);
         if (part) chunks.push(part);
       }
 
       const merged = normalizeExtractedText(chunks.join("\n\n"));
-      if (!merged || merged.length < 20) throw new Error("OCR 未识别到有效文本");
+      if (!merged) throw new Error("OCR 未识别到有效文本");
 
       setText(merged);
       setOcrCandidate(null);
@@ -257,7 +143,6 @@ export function InputView({ onAnalyze }: InputViewProps) {
         type: "success",
         message: `OCR 已提取前 ${pageImages.length} 页文本并回填，请检查后点击「开始分析」`,
       });
-      setTimeout(() => setUploadStatus(null), 8000);
     } catch (e) {
       setUploadStatus({
         type: "error",
@@ -284,6 +169,13 @@ export function InputView({ onAnalyze }: InputViewProps) {
           <p className="mt-4 max-w-xl text-base leading-relaxed text-stone-500">
             把会议记录、群聊讨论粘贴进来，自动提取任务、负责人、截止时间、风险和待确认事项。不是摘要，是可执行的下一步。
           </p>
+          <button
+            type="button"
+            onClick={onDemo}
+            className="mt-4 rounded-xl bg-[#4a6cf7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#3b5de7]"
+          >
+            体验中文示例
+          </button>
         </section>
 
         {/* Value Props */}
@@ -383,8 +275,8 @@ export function InputView({ onAnalyze }: InputViewProps) {
                             </span>
                           </span>
                         )}
-                        <span className="rounded-full bg-emerald-100/60 px-2 py-0.5 text-emerald-600/80">
-                          高置信
+                        <span className="rounded-full bg-stone-100 px-2 py-0.5 text-stone-600">
+                          {({ high: "高置信", medium: "中置信", low: "低置信" })[t.confidence]}
                         </span>
                       </div>
                       <p className="mt-1.5 text-xs text-stone-400/80">
@@ -401,7 +293,7 @@ export function InputView({ onAnalyze }: InputViewProps) {
             </div>
 
             <p className="mt-4 text-xs text-stone-400">
-              + 还有 {PREVIEW_TOTAL - 2} 项 · 每条可确认、可编辑、可导出
+              + 还有 {PREVIEW_TOTAL - PREVIEW_TASKS.length} 项 · 每条可确认、可编辑、可导出
             </p>
           </div>
         </section>
@@ -500,7 +392,7 @@ export function InputView({ onAnalyze }: InputViewProps) {
           {/* OCR helper for scanned/screenshot PDF */}
           {ocrCandidate && (
             <div className="mt-2 rounded-xl border border-amber-200/60 bg-amber-50/60 px-3 py-2">
-              <p className="text-xs text-amber-700">{ocrCandidate.reason}</p>
+              <p className="text-xs text-amber-700">这份 PDF 的文本层较少，可以对所选页进行 OCR 识别。</p>
               <p className="mt-1 text-[11px] text-amber-700/80">
                 检测到该 PDF 共 {ocrCandidate.pageCount} 页。页数越多，OCR 调用次数越多，成本与耗时会增加。
               </p>
@@ -538,7 +430,7 @@ export function InputView({ onAnalyze }: InputViewProps) {
                   : `尝试 OCR 提取（${ocrPageLimit === 3 ? "前 3 页" : "第 1 页"}）`}
               </button>
               <p className="mt-1.5 text-[11px] text-amber-700/80">
-                提示：OCR 会把所选页截图上传到阿里云进行识别，回填后请人工检查再分析。
+                OCR 会将所选页截图发送到你配置的模型服务。请确认该服务支持图像识别。
               </p>
             </div>
           )}
@@ -556,7 +448,7 @@ export function InputView({ onAnalyze }: InputViewProps) {
               onClick={() => setText(SAMPLE_INPUT_CN)}
               className="rounded-xl border border-stone-200 bg-white px-5 py-2.5 text-sm font-medium text-stone-600 shadow-sm transition-all hover:bg-stone-50 hover:shadow-md active:scale-[0.98]"
             >
-              中文示例
+              填入中文示例
             </button>
             <button
               onClick={() => setText(SAMPLE_INPUT_EN)}

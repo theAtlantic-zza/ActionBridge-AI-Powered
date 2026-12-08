@@ -1,6 +1,6 @@
 "use client";
 
-import type { AnalysisResult, TaskItem } from "@/lib/types";
+import type { AnalysisResult } from "@/lib/types";
 import { exportAsMarkdown, exportTasksAsCsv, downloadFile } from "@/lib/export";
 import { ResultSection } from "./result-section";
 import { ResultItem } from "./result-item";
@@ -9,7 +9,7 @@ interface ResultViewProps {
   result: AnalysisResult;
   originalInput: string;
   isMock: boolean;
-  mockMatchesSample: boolean;
+  mockMatchesSample?: boolean;
   onUpdateResult: (result: AnalysisResult) => void;
   onNewAnalysis: () => void;
   onToast: (msg: string) => void;
@@ -19,11 +19,12 @@ export function ResultView({
   result,
   originalInput,
   isMock,
-  mockMatchesSample,
+  mockMatchesSample = true,
   onUpdateResult,
   onNewAnalysis,
   onToast,
 }: ResultViewProps) {
+  const source = isMock ? "预设示例" : "AI 模型分析";
   const allItems = [
     ...result.tasks,
     ...result.pendingConfirmations,
@@ -32,9 +33,9 @@ export function ResultView({
   ];
   const confirmedCount = allItems.filter((i) => i.confirmed).length;
   const unconfirmedCount = allItems.length - confirmedCount;
-  const needsReviewCount = allItems.filter((i) => i.confidence !== "high").length;
+  const needsReviewCount = allItems.filter((i) => !i.confirmed && i.confidence !== "high").length;
   const missingOwnerCount =
-    result.tasks.filter((t: TaskItem) => !t.owner).length +
+    result.tasks.filter((t) => !t.owner).length +
     result.nextSteps.filter((n) => !n.owner).length;
 
   const updateItem = (
@@ -42,33 +43,36 @@ export function ResultView({
     index: number,
     updates: Record<string, unknown>
   ) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const arr = (result[section] as any[]).map((item, i) =>
+    const arr = result[section].map((item, i) =>
       i === index ? { ...item, ...updates } : item
     );
     onUpdateResult({ ...result, [section]: arr });
   };
 
   const handleCopyForSync = async () => {
-    const md = exportAsMarkdown(result);
-    await navigator.clipboard.writeText(md);
-    onToast("已复制，可直接粘贴到群聊或邮件");
+    const md = exportAsMarkdown(result, source);
+    try {
+      await navigator.clipboard.writeText(md);
+      onToast("已复制，可直接粘贴到群聊或邮件");
+    } catch {
+      onToast("浏览器未允许复制，可下载 Markdown 文件");
+    }
   };
 
   const handleExportMd = () => {
-    const md = exportAsMarkdown(result);
+    const md = exportAsMarkdown(result, source);
     downloadFile(md, `follow-up-${Date.now()}.md`);
     onToast("已下载跟进清单");
   };
 
   const handleExportCsv = () => {
-    const csv = exportTasksAsCsv(result);
+    const csv = exportTasksAsCsv(result, source);
     downloadFile(csv, `tasks-${Date.now()}.csv`);
     onToast("已下载任务表");
   };
 
   const reviewHints: string[] = [];
-  if (unconfirmedCount > 0) reviewHints.push(`${unconfirmedCount} 项未确认`);
+  if (unconfirmedCount > 0) reviewHints.push(`${unconfirmedCount} 项待核对`);
   if (missingOwnerCount > 0) reviewHints.push(`${missingOwnerCount} 项缺负责人`);
 
   return (
@@ -80,23 +84,26 @@ export function ResultView({
         {/* Dashboard header */}
         <div className="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-2">
           <h2 className="text-2xl font-bold text-[#1a1a2e]">执行收口面板</h2>
-          {isMock && (
-            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600">
-              演示模式
-            </span>
-          )}
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${isMock ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"}`}>
+            {source}
+          </span>
         </div>
 
-        {/* Mock notice */}
-        {isMock && !mockMatchesSample && (
-          <div
-            className="mb-6 rounded-xl border border-amber-200/60 bg-amber-50/50 px-4 py-3 text-sm text-amber-700"
-            style={{ animation: "fadeIn 0.3s ease-out" }}
-          >
-            当前为演示模式，展示的是预设示例结果。使用「中文示例」或「English
-            Sample」可查看匹配效果。
-          </div>
-        )}
+        <p className="mb-2 text-sm text-stone-600">
+          {isMock
+            ? mockMatchesSample
+              ? "以下内容来自内置示例。可对照原文编辑、核对，再导出跟进清单。"
+              : "以下内容来自内置英文示例。你提交的讨论未经过模型分析。"
+            : "模型已根据本次输入提取跟进事项。请对照原文逐项核对。"}
+        </p>
+        <details className="mb-6">
+          <summary className="w-fit cursor-pointer text-sm font-medium text-[#4a6cf7]">
+            查看原始讨论
+          </summary>
+          <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-stone-200 bg-white p-4 font-sans text-sm leading-relaxed text-stone-700">
+            {originalInput}
+          </pre>
+        </details>
 
         {/* Summary stat cards — full width, always visible */}
         <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -189,7 +196,7 @@ export function ResultView({
             </ResultSection>
 
             <ResultSection
-              title="下一步动作"
+              title="下一步建议"
               count={result.nextSteps.length}
               variant="nextSteps"
             >
@@ -202,16 +209,13 @@ export function ResultView({
                   confirmed={n.confirmed}
                   fields={[
                     { label: "负责人", value: n.owner, key: "owner" },
-                    { label: "优先级", value: n.priority, key: "priority" },
+                    { label: "建议优先级", value: n.priority, key: "priority" },
                   ]}
                   onUpdate={(u) => updateItem("nextSteps", i, u)}
                 />
               ))}
             </ResultSection>
 
-            <p className="mt-2 text-xs leading-relaxed text-stone-400 lg:hidden">
-              AI 负责提取，你负责拍板。每条结果附有依据原文。
-            </p>
           </div>
 
           {/* Right: sidebar */}
@@ -219,7 +223,7 @@ export function ResultView({
             {/* Review progress */}
             <div className="rounded-xl border border-stone-200/60 bg-white p-4">
               <p className="text-sm font-semibold text-[#1a1a2e] mb-3">
-                审核进度
+                核对进度
               </p>
               <div className="flex items-center gap-3 mb-2">
                 <div className="h-1.5 flex-1 rounded-full bg-stone-100 overflow-hidden">
@@ -243,7 +247,7 @@ export function ResultView({
                 </p>
               ) : (
                 <p className="text-xs text-emerald-600">
-                  所有项目已确认 ✓
+                  {allItems.length ? "所有项目已核对 ✓" : "本次没有提取到跟进事项"}
                 </p>
               )}
             </div>
@@ -270,31 +274,16 @@ export function ResultView({
                   onClick={handleExportCsv}
                   className="flex-1 rounded-lg border border-stone-200 bg-white py-2 text-xs font-medium text-stone-600 transition-all hover:bg-stone-50 active:scale-[0.98]"
                 >
-                  下载 .csv
+                  任务表 .csv
                 </button>
               </div>
               {reviewHints.length > 0 && (
                 <p className="mt-2.5 text-[11px] text-amber-600/80">
-                  建议确认后再导出
+                  可导出草稿，清单会保留每项的核对状态
                 </p>
               )}
             </div>
 
-            {/* Original discussion */}
-            <div className="rounded-xl border border-stone-200/60 bg-white p-4">
-              <p className="text-sm font-semibold text-[#1a1a2e] mb-2">
-                原始讨论
-              </p>
-              <div className="max-h-60 overflow-y-auto sidebar-scroll rounded-lg bg-stone-50/80 p-3">
-                <pre className="whitespace-pre-wrap text-xs leading-relaxed text-stone-600 font-sans">
-                  {originalInput}
-                </pre>
-              </div>
-            </div>
-
-            <p className="hidden lg:block text-[11px] leading-relaxed text-stone-400">
-              AI 负责提取，你负责拍板。每条结果附有依据原文。
-            </p>
           </aside>
         </div>
       </div>
@@ -339,7 +328,7 @@ function NewAnalysisCard({ onClick }: { onClick: () => void }) {
           </svg>
         </span>
       </div>
-      <p className="mt-1 text-xs text-stone-500">重新粘贴/上传并开始</p>
+      <p className="mt-1 text-xs text-stone-500">返回输入页</p>
     </button>
   );
 }

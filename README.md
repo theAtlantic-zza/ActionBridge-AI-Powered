@@ -18,7 +18,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge"/></a>
 </p>
 
-[**🌐 Live Demo**](https://actionbridge-ai-powered-production.up.railway.app) · [**🚀 Quick Start**](#-quick-start) · [**📋 Schema**](#-extraction-schema) · [**🎯 Design Decisions**](#-design-decisions)
+[**🌐 在线体验 ActionBridge**](https://theatlantic-zza.github.io/ActionBridge-AI-Powered/) · [**🚀 Quick Start**](#-quick-start) · [**📋 Schema**](#-extraction-schema) · [**🎯 Design Decisions**](#-design-decisions)
 
 </div>
 
@@ -88,32 +88,33 @@ Every extracted item cites the original text.
 </table>
 
 ### 🔑 BYOK / Mock Mode
-Works without an API key (mock data identical to real flow).
-Click 🔑 in header to plug in **OpenAI / DeepSeek** — key stored only in browser localStorage.
+点击 **体验中文示例** 即可用预设结果体验完整的审阅和导出流程。要分析自己的讨论，可在右上角配置个人 API Key、Base URL 和模型。Pages 版从浏览器直接请求所配置的服务，服务端点需支持浏览器跨域请求。
 
 ---
 
 ## 🚀 Quick Start
 
-```bash
-# Try it live (no setup)
-👉 https://actionbridge-ai-powered-production.up.railway.app
+[打开 GitHub Pages 演示](https://theatlantic-zza.github.io/ActionBridge-AI-Powered/)，选择 **体验中文示例**。对照条目下的原话，核对负责人和期限，再复制清单或导出 Markdown / CSV。也可以在输入区选择英文示例、粘贴自己的讨论，或上传 TXT、Markdown、PDF。
 
-# Or run locally
+本地运行（推荐 Node.js 22.13 或更高的 LTS 版本）：
+
+```bash
 git clone https://github.com/theAtlantic-zza/ActionBridge-AI-Powered.git
 cd ActionBridge-AI-Powered
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000`. Click **中文示例** or **English Sample** to see it in action.
+打开 `http://localhost:3000`。本地服务保留原有 Next.js 分析、PDF 提取与 OCR 接口。
+
+**发布和验证。** `npm run build` 构建 Node.js 服务，`npm run build:pages` 将同一个界面导出到 `out/`。Pages 默认挂载在 `/ActionBridge-AI-Powered/`。发布时将整个 `out/`（含 `.nojekyll`）放到 `gh-pages` 分支根目录。验证时，从首页进入中文示例，展开原文，修改一项负责人，核对并导出，检查导出内容是否采用修改后的值。
 
 <details>
 <summary><b>🔧 Optional: connect your own model</b></summary>
 
 **In-browser:** Click the 🔑 **API Key** button in the top-right corner.
 
-**Via env:** Create `.env.local`:
+**Node.js 服务端配置**：在本地 `.env.local` 中配置服务密钥。Pages 只使用访客自行设置的密钥。
 
 ```env
 OPENAI_API_KEY=sk-your-key
@@ -121,7 +122,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-5.4-pro
 ```
 
-Any OpenAI-compatible API works (OpenAI, DeepSeek, custom endpoints).
+分析使用 OpenAI 兼容的 Chat Completions 接口。扫描 PDF 的 OCR 在百炼使用 `qwen-vl-ocr-latest`。其他兼容端点需选择可读图的模型。
 
 </details>
 
@@ -182,31 +183,17 @@ These are intentional product choices, not shortcuts.
 <details>
 <summary><b>🎬 Example Workflow（点击展开示例）</b></summary>
 
-### Discussion snippet
-```text
-李明：这周 v2.0 的上线要定了，周三能上吗？
-张薇：UI 主流程没问题，但详情页还差交互动效，估计还要两天。
-赵凯：测试同学下周才释放，测试窗口可能只有两天，风险有点高。
-李明：那详情页动效先降级？如果不影响主流程就先上。
-张薇：可以，我今晚出个降级方案，明天给你确认。
-```
+### 中文示例节选
 
-### Structured output
+> 赵凯：还有个风险，测试那边小林下周一才从另一个项目释放出来，如果我们周三上线，测试时间只有两天，挺紧的。
+>
+> 李明：这个确实是问题。我跟测试负责人聊一下能不能提前安排。实在不行就把上线时间推到周五，质量不能砍。
 
-**Action Items**
-- `[A-1]` 输出「详情页动效降级方案」并评审 — 张薇 / 明天 / high confidence
-- `[A-2]` 补齐回归测试清单并周一先跑一轮 — 赵凯 / 周一 / high confidence
+审核时，可以用这两句原话核对三件事：
 
-**Open Questions**
-- `[Q-1]` v2.0 是否按「主流程优先 + 动效降级」策略周三上线？ — needs review
-
-**Risks**
-- `[R-1]` 测试窗口仅两天，回归覆盖可能不足 — high
-
-**Next Steps**
-- `[N-1]` 明天确认降级方案后，冻结上线范围并同步群公告
-
-> The point is not "what was said" but "what must happen next".
+- **行动项**由李明跟测试负责人协调。对话中没有约定这件事的截止时间。
+- **风险**是周三上线时可能只剩两天测试时间。
+- **待确认**的是上线日期。推迟到周五是备选方案。
 
 </details>
 
@@ -233,7 +220,7 @@ Not because it's technically hard — but because it **changes the product's cen
 | UI | **React 19**, hand-built components |
 | AI | OpenAI-compatible API + structured JSON output |
 | Export | Markdown, CSV |
-| Deployment | Railway |
+| Deployment | GitHub Pages static export · Next.js Node server |
 
 ```
 Input Phase ─→ Analyzing Phase ─→ Result Phase
@@ -243,10 +230,10 @@ Input Phase ─→ Analyzing Phase ─→ Result Phase
 input-view     analyzing-view       result-view
                     │                ├── result-section (×4, color-coded)
                     ▼                ├── result-item (editable cards)
-              API Route              └── export toolbar
-              ├── User API Key
-              ├── Env API Key
-              └── Mock fallback
+              Model call             └── export toolbar
+              ├── Pages: browser → configured model
+              ├── Node: API route → configured model
+              └── Built-in examples: preset results
 ```
 
 <details>
@@ -283,7 +270,7 @@ src/
 No. Summarizers compress information. ActionBridge extracts *actionable items* — tasks, owners, deadlines, risks — and makes them reviewable and editable.
 
 **What if AI extracts something wrong?**
-Every item is editable and shows its source text. Low-confidence items are flagged. The confirm checkbox exists precisely for this — nothing goes out without your review.
+Every item is editable and shows its source text. Low-confidence items are flagged. The review checkbox records which items you checked. The export panel shows how many are still pending.
 
 **Do I need an API key?**
 No. Mock mode provides realistic demo data with the identical flow. Add a key only when you want to analyze your own discussions.
